@@ -110,3 +110,27 @@ test('empty rounds and an unpublished team schedule produce coverage notes', () 
   assert.equal(missingTeam.coverageWarnings?.length, 2);
   assert.ok(missingTeam.coverageWarnings!.every(w => w.includes('55/66')));
 });
+
+test('reconciles a changed schedule ID by unique normalized name before checking coverage', () => {
+  const original = competition().matches[0]!.home;
+  const html = modifiedPage('games', d => {
+    const match = d.matchesByRound['TURNO - RODADA 1'][0];
+    match.HomeTeam_ID = 9999999;
+    match.HomeTeam = match.HomeTeam.toLowerCase().replace(/ /g, '  ');
+  });
+  const events: unknown[] = [];
+  const data = parseCompetition(html, fixture('men-standings'), 'men', '2026-2027',
+    menUrl, menUrl + '/classificacao', event => events.push(event));
+  assert.equal(data.matches[0]!.home.id, original.id);
+  assert.deepEqual(data.coverageWarnings, []);
+  assert.equal(events.length, 1);
+});
+
+test('rejects an ambiguous standings name for an unknown schedule ID', () => {
+  const html = modifiedPage('games', d => d.matchesByRound['TURNO - RODADA 1'][0].HomeTeam_ID = 9999999);
+  const original = competition().matches[0]!.home;
+  const standings = modifiedPage('standings', d => {
+    d.teams.find((row: { teamId: string }) => !original.id.endsWith(':' + row.teamId)).teamName = original.name;
+  });
+  assert.throws(() => parse(html, standings), /9999999.*2 standings matches/);
+});

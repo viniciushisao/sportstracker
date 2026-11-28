@@ -66,7 +66,7 @@ export function standingsLink(html: string, base: string): string {
   assert(target, 'STANDINGS_LINK', 'Current competition standings link is missing.');
   return new URL(target, base).href;
 }
-export function parseCompetition(gamesHtml: string, standingsHtml: string, competition: Competition, season: string, sourceUrl: string, standingsUrl: string): CompetitionData {
+export function parseCompetition(gamesHtml: string, standingsHtml: string, competition: Competition, season: string, sourceUrl: string, standingsUrl: string, onReconciliation?: (details: { competition: Competition; season: string; name: string; scheduleId: string; standingsId: string }) => void): CompetitionData {
   validateIdentity(gamesHtml, competition, season);
   validateIdentity(standingsHtml, competition, season);
   const schedule = pageObjects(gamesHtml).filter(o => o.matchesByRound && typeof o.matchesByRound === 'object');
@@ -114,9 +114,29 @@ export function parseCompetition(gamesHtml: string, standingsHtml: string, compe
   const standings = parsed.data.map(row => ({ rank: row.position, team: { id: `${competition}:${season}:${row.teamId}`, name: row.teamName.normalize('NFC').replace(/\s+/g, ' ') }, points: row.points, played: row.matches, wins: row.wins, losses: row.losses }));
   const roster = new Set(standings.map(r => r.team.id));
   assert(roster.size === standings.length && standings.every((s, i) => s.rank === i + 1), 'STANDINGS', 'Duplicate teams or incomplete ranking positions.');
-  const games = [...matches.values()];
-  const gameTeams = new Set(games.flatMap(m => [m.home.id, m.away.id]));
-  assert([...gameTeams].every(t => roster.has(t)), 'ROSTER', 'Schedule and standings rosters differ.');
+  const normalizedName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+  const reconciled = new Map<string, string>();
+  const resolveTeam = (team: Match['home']): Match['home'] => {
+    if (roster.has(team.id)) return team;
+    const candidates = standings.filter(row => normalizedName(row.team.name) === normalizedName(team.name));
+    const match = candidates[0]?.team;
+    assert(candidates.length === 1 && match, 'ROSTER',
+      `Schedule and standings rosters differ. ${team.id} (${team.name}) has ${candidates.length} standings matches.`);
+    const previous = reconciled.get(team.id);
+    assert(!previous || previous === match.id, 'ROSTER',
+      `Schedule and standings rosters differ. ${team.id} (${team.name}) maps to conflicting standings IDs.`);
+    if (!previous) {
+      reconciled.set(team.id, match.id);
+      onReconciliation?.({ competition, season, name: team.name, scheduleId: team.id, standingsId: match.id });
+    }
+    return { ...team, id: match.id };
+  };
+  const games = [...matches.values()].map(match => {
+    const home = resolveTeam(match.home);
+    const away = resolveTeam(match.away);
+    assert(home.id !== away.id, 'TEAM', 'A match cannot have the same team on both sides after reconciliation.');
+    return { ...match, home, away };
+  });
   // Missing published fixtures are advisory; contradictory pairings still fail.
   const regular = games.filter(m => /^(?:TURNO|RETURNO) - RODADA \d+$/.test(m.phase));
   const first = regular.filter(m => m.phase.startsWith('TURNO'));

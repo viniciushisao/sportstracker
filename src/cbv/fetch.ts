@@ -77,7 +77,9 @@ export async function collect(config: Config, signal: AbortSignal): Promise<Snap
     const games = await read(competition, url);
     const rankingUrl = standingsLink(games, url);
     const ranking = await read(`${competition}-standings`, rankingUrl);
-    competitions.push(parseCompetition(games, ranking, competition, config.season, url, rankingUrl));
+    competitions.push(parseCompetition(games, ranking, competition, config.season, url, rankingUrl, details => {
+      console.info(JSON.stringify({ event: 'roster_id_reconciled', ...details }));
+    }));
   }
   return { fetchedAt: new Date().toISOString(), competitions };
 }
